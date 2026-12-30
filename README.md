@@ -1,10 +1,23 @@
-![Rusty Agenda](docs/images/banner.svg)
-
-# Agenda
-
-[Download the latest Windows build](https://github.com/rusty-win-tools/Agenda/releases/latest)
+<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Agenda: Fit tasks around changing calendar events"></p>
+<h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Agenda</h1>
+<p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#workflow">Workflow</a> &middot; <a href="#storage-and-build">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Agenda/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
 Agenda builds an offline work plan from fixed calendar meetings and flexible tasks. Nothing is written back to a calendar service.
+
+## Windows downloads
+
+Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+
+| Your PC | Installer | Portable |
+| --- | --- | --- |
+| Intel or AMD (x64) | [Install x64](https://github.com/rusty-win-tools/Agenda/releases/latest/download/Agenda-windows-x64.msi) | [x64 ZIP](https://github.com/rusty-win-tools/Agenda/releases/latest/download/Agenda-windows-x64.zip) |
+| Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Agenda/releases/latest/download/Agenda-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Agenda/releases/latest/download/Agenda-windows-arm64.zip) |
+
+- **Installer:** Close the app before updating. Run the MSI, then open **Rusty Agenda** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
+- **Portable:** Extract the ZIP to a folder and run `Agenda.exe`. No setup is required.
+
+The [latest release](https://github.com/rusty-win-tools/Agenda/releases/latest) includes standalone executables and checksums.
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
 
 ## Workflow
 
@@ -28,3 +41,16 @@ Agenda builds an offline work plan from fixed calendar meetings and flexible tas
 Data and preferences are local in `%LOCALAPPDATA%\Agenda` (`agenda.json` and appearance settings). Imported data includes meeting titles, times and identifiers, not attachments or attendee lists. Exports may contain private meeting titles. There is no network sync or account access.
 
 Use stable Rust (MSVC), Visual Studio C++ tools and the Windows SDK. Run `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings`. Tests use synthetic calendar text and dates. Run `.\release.ps1` to build into `dist`; `-Architecture x64` and `-Architecture arm64` select an installed target.
+
+### Build the Windows installer
+
+From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+
+```powershell
+.\release.ps1 -Architecture x64
+.\installer\build.ps1 -Architecture x64
+```
+
+Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
+in a temporary folder and checks the packaged executable against the ZIP before writing
+the MSI to `dist`.

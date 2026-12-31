@@ -57,6 +57,23 @@ Removing a workset never removes source files.
 From Hub or a shortcut, `Agenda.exe --handoff "C:\Example\input"` routes local
 paths through the same import flow at startup. Use supported input types only.
 
+## WinUI 3 preview
+
+The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
+and Worksets under `%LOCALAPPDATA%\Rusty\Agenda.WinUI`. The release downloads
+still use the original interface; some features and shortcuts differ.
+
+From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+for MSVC, Visual C++ tools and the Windows SDK:
+
+```powershell
+dotnet build .\winui\RustyAgenda.csproj -c Release -r win-x64
+cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
+```
+
+Open `RustyAgenda.exe` in the build output. Keep `rusty-agenda-engine.exe` and
+the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
 ## Storage and build
 
 Data and preferences are local in `%LOCALAPPDATA%\Agenda` (`agenda.json` and appearance settings). Imported data includes meeting titles, times and identifiers, not attachments or attendee lists. Exports may contain private meeting titles. There is no network sync or account access.

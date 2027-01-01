@@ -1,0 +1,45 @@
+<ResourceDictionary
+    x:Class="RustyPreview.AgendaRows"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:RustyPreview">
+    <DataTemplate x:Key="BlockRow" x:DataType="local:AgendaLine">
+        <Grid ColumnDefinitions="2.5*,2.1*,0.78*" ColumnSpacing="12"
+              AutomationProperties.Name="{x:Bind Description}" ToolTipService.ToolTip="{x:Bind Description}">
+            <StackPanel Spacing="3" VerticalAlignment="Center">
+                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" MaxLines="2"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{x:Bind Attributes}" Style="{StaticResource Caption}"
+                           TextWrapping="Wrap" TextTrimming="None" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="{x:Bind Timing}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       TextAlignment="Right" Typography.NumeralAlignment="Tabular" />
+            <TextBlock Grid.Column="2" Text="{x:Bind Length}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       TextAlignment="Right" Typography.NumeralAlignment="Tabular" />
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ImportRow" x:DataType="local:CalendarCandidate">
+        <StackPanel Spacing="4">
+            <TextBlock Text="{x:Bind Heading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="{x:Bind Timing}" TextWrapping="Wrap" Typography.NumeralAlignment="Tabular" />
+            <TextBlock Text="{x:Bind Previous}" Visibility="{x:Bind ShowPrevious}"
+                       Style="{StaticResource Caption}" TextWrapping="Wrap" TextTrimming="None" />
+        </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="MessageRow">
+        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+    </DataTemplate>
+    <Style x:Key="DayTrack" TargetType="Canvas">
+        <Setter Property="Background" Value="{ThemeResource PreviewTint}" />
+        <Setter Property="Height" Value="36" />
+    </Style>
+    <Style x:Key="TaskBand" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource PreviewAccent}" />
+    </Style>
+    <Style x:Key="MeetingBand" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource InkBrush}" />
+    </Style>
+    <Style x:Key="OverlapBand" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+    </Style>
+</ResourceDictionary>

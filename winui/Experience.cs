@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.System;
@@ -26,23 +25,31 @@ public sealed partial class MainWindow
         return stack;
     }
 
-    private static StackPanel Actions(params UIElement[] children)
+    private static TextBlock Hint(string text)
     {
-        var row = Stack(children);
-        row.Orientation = Orientation.Horizontal;
-        return row;
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
     }
 
-    private static Grid Columns(params FrameworkElement[] children)
+    private readonly AgendaRows templates = new();
+
+    private void SetUpList(ListView list, string name, string template)
     {
-        var row = new Grid { ColumnSpacing = 8 };
-        foreach (var child in children)
-        {
-            Grid.SetColumn(child, row.ColumnDefinitions.Count);
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            row.Children.Add(child);
-        }
-        return row;
+        AutomationProperties.SetName(list, name);
+        list.ItemContainerStyle = StyleFor("ResultItem");
+        list.ItemTemplate = (DataTemplate)templates[template];
+    }
+
+    private static Grid BlockTable(ListView list, Border empty, string heading)
+    {
+        var columns = RustyUi.Inset(RustyUi.Cells((RustyUi.Cell(heading, muted: true), 2.5),
+            (RustyUi.Cell("Time or status", numeric: true, muted: true), 2.1),
+            (RustyUi.Cell("Length", numeric: true, muted: true), .78)));
+        columns.Padding = new(12, 6, 14, 6);
+        list.Header = columns;
+        return new Grid { Children = { list, empty } };
     }
 
     private static Grid ListPage(FrameworkElement header, FrameworkElement list, FrameworkElement footer)
@@ -61,7 +68,7 @@ public sealed partial class MainWindow
 
     private static NumberBox Number(string header, int initial, int max) => new()
     {
-        Header = header, Minimum = 1, Maximum = max, Value = initial,
+        Header = header, Minimum = 1, Maximum = max, Value = initial, MinWidth = 0,
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
     };
 
@@ -88,7 +95,8 @@ public sealed partial class MainWindow
                 };
                 return button;
             }
-            return Stack(Columns(open, close), Columns(weekdays), Actions(Preset("Weekdays", 5), Preset("Every day", 7)));
+            return Stack(RustyUi.Pair(open, close, 252), RustyUi.Tiles(weekdays, 41, 7),
+                RustyUi.Toolbar(Preset("Weekdays", 5), Preset("Every day", 7)));
         }
         public object Values() => new { open = open.Text, close = close.Text,
             weekdays = weekdays.Select(day => day.IsChecked == true).ToArray() };
@@ -112,35 +120,39 @@ public sealed partial class MainWindow
         public bool Conflict => Meeting && Flag(Data, "conflict");
         public JsonElement Span => Data.GetProperty("span");
         public string Timing => Done ? "Completed" : Missed ? Read(Data, "missed") : Read(Data, "when");
-        public string Kind
+        private string Category => Meeting ? (Flag(Data, "all_day") ? "All day" : "Fixed") : Read(Data, "priority");
+        private string Flags
         {
             get
             {
                 if (Meeting)
-                    return (Flag(Data, "all_day") ? "All day" : $"Fixed · {Data.GetProperty("minutes")} min")
-                        + (Conflict ? " · OVERLAP" : "") + (Flag(Data, "imported") ? " · ICS" : "")
+                    return (Conflict ? " · Overlap" : "") + (Flag(Data, "imported") ? " · ICS" : "")
                         + (Flag(Data, "in_range") ? "" : " · Outside range");
                 string due = Read(Data, "due");
-                return $"{Read(Data, "priority")} · {Data.GetProperty("minutes")} min"
-                    + (due.Length == 0 ? "" : $" · Due {due}") + (Flag(Data, "displaced") ? " · Displaced" : "");
+                return (due.Length == 0 ? "" : $" · Due {due}") + (Flag(Data, "displaced") ? " · Displaced" : "");
             }
         }
+        private string Length => $"{Data.GetProperty("minutes")} min";
+        public string Kind => $"{Category} · {Length}{Flags}";
+        public AgendaLine Line => new(Title, $"{(Meeting ? "Meeting" : Missed ? "To-do" : "Task")} · {Category}{Flags}", Timing, Length);
     }
 
     private sealed class EntryList
     {
         private readonly ListView list = new();
-        private readonly TextBlock empty = Note("");
-        private readonly TextBlock details = Note("");
-        private readonly StackPanel buttons;
+        private readonly Border empty = new() { Visibility = Visibility.Collapsed };
+        private readonly TextBlock details = RustyUi.Cell("");
+        private readonly Border footer;
+        private readonly string heading;
         private readonly Button toggle;
         private readonly Button locate;
         private Entry[] items = [];
         private Entry? Selected => list.SelectedIndex >= 0 && list.SelectedIndex < items.Length ? items[list.SelectedIndex] : null;
 
-        public EntryList(MainWindow host, string name, bool schedule = false)
+        public EntryList(MainWindow host, string name, string heading, bool schedule = false)
         {
-            AutomationProperties.SetName(list, name);
+            this.heading = heading;
+            host.SetUpList(list, name, "BlockRow");
             var edit = host.ActionButton("Edit", () => Selected is { } entry ? host.Edit(entry.Meeting, entry) : Task.CompletedTask);
             toggle = host.ActionButton("Complete", async () =>
             {
@@ -160,8 +172,10 @@ public sealed partial class MainWindow
                 if (Selected is { } entry) host.Locate(entry);
                 return Task.CompletedTask;
             });
-            buttons = Actions(edit, toggle, remove);
-            if (!schedule) buttons.Children.Add(locate);
+            var buttons = schedule ? RustyUi.Toolbar(edit, toggle, remove) : RustyUi.Toolbar(edit, toggle, locate, remove);
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+            footer = RustyUi.Inset(RustyUi.Pair(details, buttons, 614, .5));
+            footer.Visibility = Visibility.Collapsed;
             list.SelectionChanged += (_, _) => Describe();
             list.DoubleTapped += async (_, _) =>
             {
@@ -173,24 +187,17 @@ public sealed partial class MainWindow
                 args.Handled = true;
                 await host.GuardAsync(() => args.Key == VirtualKey.Delete ? Remove() : host.Edit(entry.Meeting, entry));
             };
-            details.MaxLines = 3;
-            details.TextTrimming = TextTrimming.CharacterEllipsis;
         }
 
-        public Grid Build(FrameworkElement header)
-        {
-            var body = new Grid();
-            body.Children.Add(list);
-            body.Children.Add(empty);
-            return ListPage(header, body, Card(Stack(details, buttons)));
-        }
+        public Grid Build(FrameworkElement header) => ListPage(header, BlockTable(list, empty, heading), footer);
 
-        public void Replace(IEnumerable<Entry> rows, string message)
+        public void Replace(IEnumerable<Entry> rows, string title, string message)
         {
             var savedId = Selected?.Id;
             items = rows.ToArray();
-            list.ItemsSource = items.Select(item => $"{item.Title}   ·   {item.Kind}\n{item.Timing}").ToArray();
-            empty.Text = message;
+            list.ItemsSource = items.Select(item => item.Line).ToArray();
+            list.Visibility = ShowIf(items.Length > 0);
+            empty.Child = items.Length == 0 ? RustyUi.Empty("\uE787", title, message) : null;
             empty.Visibility = ShowIf(items.Length == 0);
             list.SelectedIndex = items.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(items, item => item.Id == savedId));
             Describe();
@@ -208,25 +215,27 @@ public sealed partial class MainWindow
         private void Describe()
         {
             var item = Selected;
-            details.Text = item is null ? "Select an item to review or edit it." : $"{item.Title} · {item.Kind}\n{item.Timing}";
-            ToolTipService.SetToolTip(details, details.Text);
-            buttons.Visibility = ShowIf(item is not null);
+            details.Text = item is null ? "" : $"{list.SelectedIndex + 1:N0} of {items.Length:N0}  ·  {item.Title}";
+            footer.Visibility = ShowIf(item is not null);
             toggle.Visibility = ShowIf(item is { Meeting: false });
             toggle.Content = item?.Done == true ? "Reopen" : "Complete";
             locate.Visibility = ShowIf(item is not null && (item.Meeting ? Flag(item.Data, "in_range") : !item.Missed && !item.Done));
         }
     }
 
-    private readonly ComboBox day = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox day = new() { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button previous = IconButton("\uE76B", "Previous day (Ctrl+Page Up)");
     private readonly Button next = IconButton("\uE76C", "Next day (Ctrl+Page Down)");
     private readonly SplitButton missed = new() { Content = "Cannot fit", IsEnabled = false };
+    private readonly Button overlaps = new() { Content = "Overlaps" };
     private readonly ScrollViewer hoursEditor = new() { IsEnabled = false };
-    private readonly Canvas ribbon = new() { Height = 24, Background = (Brush)Application.Current.Resources["PreviewTint"] };
+    private readonly Canvas ribbon = new();
     private readonly ToolTip cursor = new();
-    private readonly TextBlock range = Note("Loading your local plan…");
-    private readonly TextBlock capacity = Note("");
-    private readonly TextBlock warnings = Note("");
+    private readonly TextBlock range = RustyUi.Cell("Loading your local plan…", muted: true);
+    private readonly TextBlock placement = RustyUi.Cell("", numeric: true, muted: true);
+    private readonly TextBlock capacity = RustyUi.Cell("");
+    private readonly Button gaps = new() { Style = StyleFor("SubtleButtonStyle") };
+    private readonly Button warnings = new() { Visibility = Visibility.Collapsed };
     private readonly ProgressBar busy = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
     private readonly TextBox tasksQuery = new() { Header = "Search tasks", PlaceholderText = "Title or deadline" };
     private readonly ComboBox filter = new() { Header = "Status", ItemsSource = new[] { "Open", "Cannot fit", "Completed", "All", "Displaced" },
@@ -234,20 +243,21 @@ public sealed partial class MainWindow
     private readonly TextBox meetingsQuery = new() { Header = "Search meetings", PlaceholderText = "Title or YYYY-MM-DD" };
     private readonly CheckBox conflictsOnly = new() { Content = "Overlapping meetings only" };
     private readonly AutoSuggestBox zone = new() { Header = "IANA time zone", PlaceholderText = "Search for a city" };
-    private readonly TextBlock zoneHint = Note("");
+    private readonly TextBlock zoneHint = Hint("");
     private readonly CalendarDatePicker from = new() { Header = "First day", MinDate = LocalDay(new DateTime(1970, 1, 1)),
         MaxDate = LocalDay(new DateTime(2099, 12, 31)), HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly TimePicker firstTime = new() { Header = "Start", ClockIdentifier = "24HourClock",
+    private readonly TimePicker firstTime = new() { Header = "Start", ClockIdentifier = "24HourClock", MinWidth = 0,
         HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly NumberBox length = Number("Calendar days", 7, 31);
     private readonly WorkHours available = new();
     private readonly TextBlock exportInfo = Note("");
     private readonly TextBox filename = new() { Header = "New iCalendar file", MaxLength = 180 };
     private readonly ListView exportList = new() { SelectionMode = ListViewSelectionMode.None };
+    private readonly Border exportEmpty = new() { Visibility = Visibility.Collapsed };
     private EntryList? timelineView, tasksView, meetingsView;
-    private EntryList Timeline => timelineView ??= new EntryList(this, "Blocks on this day", true);
-    private EntryList Tasks => tasksView ??= new EntryList(this, "Flexible tasks");
-    private EntryList Meetings => meetingsView ??= new EntryList(this, "Fixed meetings");
+    private EntryList Timeline => timelineView ??= new EntryList(this, "Blocks on this day", "Scheduled block", true);
+    private EntryList Tasks => tasksView ??= new EntryList(this, "Flexible tasks", "Task");
+    private EntryList Meetings => meetingsView ??= new EntryList(this, "Fixed meetings", "Meeting");
     private JsonElement data;
     private JsonElement[] days = [];
     private string[] zones = [];
@@ -269,7 +279,8 @@ public sealed partial class MainWindow
             return !changed || await ConfirmAsync("Discard planning changes?", "Your new hours and dates have not been applied.", "Discard");
         };
         AutomationProperties.SetName(day, "Planning day");
-        AutomationProperties.SetName(exportList, "Calendar export preview");
+        SetUpList(exportList, "Calendar export preview", "BlockRow");
+        ribbon.Style = (Style)templates["DayTrack"];
         AutomationProperties.SetName(ribbon, "Daily timeline. Meetings above, tasks below, overlaps in red.");
         ToolTipService.SetToolTip(ribbon, cursor);
         ribbon.SizeChanged += (_, _) => DrawRibbon();
@@ -289,30 +300,39 @@ public sealed partial class MainWindow
             GoTo(1);
         };
         ToolTipService.SetToolTip(missed, "Review all unscheduled tasks or open the menu for the first five.");
-        var overlaps = ActionButton("Overlaps", () =>
+        overlaps.Click += (_, _) =>
         {
             meetingsQuery.Text = "";
             conflictsOnly.IsChecked = true;
             DrawMeetings();
             GoTo(2);
-            return Task.CompletedTask;
-        });
+        };
         var change = IconButton("\uE713", "Change planning range");
         change.Click += (_, _) => GoTo(3);
-        var header = Stack(busy, range, Row(Actions(missed, previous), day, Actions(next, overlaps, change)),
-            ribbon, capacity, warnings);
-        AddPage("Schedule", "\uE787", Timeline.Build(header), LoadAgenda,
-            Actions(ActionButton("New task", () => Edit(false), true), ActionButton("Meeting", () => Edit(true)),
+        var commands = RustyUi.Toolbar(missed, overlaps, change);
+        commands.HorizontalAlignment = HorizontalAlignment.Right;
+        var legend = Stack(Caption("Meetings"), Caption("Tasks"));
+        legend.Spacing = 2;
+        var timeline = Row(legend, ribbon, new Grid());
+        var header = Stack(busy, RustyUi.Pair(Row(previous, day, next), commands, 644, 1.1),
+            RustyUi.Cells((range, 1.6), (placement, 1)), timeline, Row(new Grid(), capacity, RustyUi.Toolbar(gaps, warnings)));
+        header.Spacing = 7;
+        var schedule = Card(header);
+        schedule.Padding = new(12, 10, 12, 8);
+        AddPage("Schedule", "\uE787", Timeline.Build(schedule), LoadAgenda,
+            RustyUi.Toolbar(ActionButton("New task", () => Edit(false), true), ActionButton("Meeting", () => Edit(true)),
                 ActionButton("Import .ics", ImportCalendar)));
-        AddPage("Tasks", "\uE73A", Tasks.Build(Stack(Columns(tasksQuery, filter),
-            Note("Priority, then deadline. Each task takes the first continuous gap that fits."))), LoadAgenda,
+        AddPage("Tasks", "\uE73A", Tasks.Build(Stack(RustyUi.Pair(tasksQuery, filter, 470, 2),
+            Hint("Priority, then deadline. Each task takes the first continuous gap that fits."))), LoadAgenda,
             ActionButton("New task", () => Edit(false), true));
-        AddPage("Meetings", "\uE716", Meetings.Build(Stack(meetingsQuery, conflictsOnly)), LoadAgenda,
-            Actions(ActionButton("New meeting", () => Edit(true), true), ActionButton("Import .ics", ImportCalendar)));
+        conflictsOnly.VerticalAlignment = VerticalAlignment.Bottom;
+        AddPage("Meetings", "\uE716", Meetings.Build(RustyUi.Pair(meetingsQuery, conflictsOnly, 525, 1.34)), LoadAgenda,
+            RustyUi.Toolbar(ActionButton("New meeting", () => Edit(true), true), ActionButton("Import .ics", ImportCalendar)));
         hoursEditor.Content = BuildHours();
         AddPage("Hours & dates", "\uE823", hoursEditor, LoadAgenda);
-        AddPage("Export", "\uE72D", ListPage(Stack(exportInfo, filename), exportList,
-            Note("Review private titles before saving. Unplaced tasks become VTODO; completed tasks are omitted. No calendar is modified.")),
+        AddPage("Export", "\uE72D", ListPage(RustyUi.Pair(exportInfo, filename, 596, 1.32),
+            BlockTable(exportList, exportEmpty, "Calendar item"),
+            Hint("Review private titles before saving. Unplaced tasks become VTODO; completed tasks are omitted. No calendar is modified.")),
             LoadAgenda, ActionButton("Choose folder & save", SaveCalendar, true));
         AddAccelerator(VirtualKey.N, VirtualKeyModifiers.Control, async () => await GuardAsync(() => Edit(false)));
         AddAccelerator(VirtualKey.M, VirtualKeyModifiers.Control, async () => await GuardAsync(() => Edit(true)));
@@ -368,6 +388,13 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Apply or revert your time zone change in Hours & dates before adding records.");
     }
 
+    private ListView Messages(string name, string[] lines, double maxHeight = 220)
+    {
+        var list = new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = maxHeight };
+        SetUpList(list, name, "MessageRow");
+        return list;
+    }
+
     private async Task Refresh(object request, bool resetWindow = false)
     {
         if (updating) throw new InvalidOperationException("A plan update is already in progress.");
@@ -395,15 +422,15 @@ public sealed partial class MainWindow
             }
             missed.Flyout = unplaced;
             missed.IsEnabled = unplaced.Items.Count > 0;
-            range.Text = $"{Read(window, "from")} through {Read(window, "last")}   ·   {PlannerZone}\n" +
-                $"{data.GetProperty("placed")} scheduled   ·   {data.GetProperty("missed")} cannot fit   ·   " +
-                $"{data.GetProperty("conflicts")} overlapping   ·   {data.GetProperty("displaced")} displaced";
+            missed.Content = $"Cannot fit · {data.GetProperty("missed")}";
+            overlaps.Content = $"Overlaps · {data.GetProperty("conflicts")}";
+            range.Text = $"{Read(window, "from")} through {Read(window, "last")}   ·   {PlannerZone}";
+            placement.Text = $"{data.GetProperty("placed")} tasks scheduled   ·   {data.GetProperty("displaced")} displaced";
             var errors = data.GetProperty("warnings").Deserialize<string[]>() ?? [];
-            warnings.Text = string.Join("\n", errors);
-            warnings.MaxLines = 2;
-            warnings.TextTrimming = TextTrimming.CharacterEllipsis;
+            warnings.Content = $"Warnings · {errors.Length}";
             warnings.Visibility = ShowIf(errors.Length > 0);
-            ToolTipService.SetToolTip(warnings, warnings.Text);
+            warnings.Flyout = errors.Length == 0 ? null : new Flyout { Content = Messages("Planning warnings", errors) };
+            ToolTipService.SetToolTip(warnings, errors.FirstOrDefault());
             day.ItemsSource = days.Select(d => $"{Read(d, "label")}   ·   {d.GetProperty("ids").GetArrayLength()} blocks").ToArray();
             day.SelectedIndex = Math.Clamp(index, 0, days.Length - 1);
             DrawDay();
@@ -452,12 +479,15 @@ public sealed partial class MainWindow
         previous.IsEnabled = day.SelectedIndex > 0;
         next.IsEnabled = day.SelectedIndex + 1 < days.Length;
         string work = Read(selected, "work");
-        capacity.Text = work.Length == 0 ? "No remaining work hours on this day."
-            : $"{work}   ·   {selected.GetProperty("free")} min free";
-        capacity.Text += "   ·   Meetings above / tasks below";
-        ToolTipService.SetToolTip(capacity, string.Join("\n", selected.GetProperty("gaps").Deserialize<string[]>() ?? []));
+        capacity.Text = work.Length == 0 ? "No remaining work hours on this day." : $"Working hours  ·  {work}";
+        var openings = selected.GetProperty("gaps").Deserialize<string[]>() ?? [];
+        gaps.Content = $"{selected.GetProperty("free")} min free";
+        gaps.IsEnabled = openings.Length > 0;
+        gaps.Flyout = openings.Length == 0 ? null : new Flyout { Content = Messages("Free time", openings) };
+        ToolTipService.SetToolTip(gaps, openings.Length == 0 ? "No free time" : string.Join("\n", openings.Take(5)));
+        AutomationProperties.SetName(gaps, $"{gaps.Content}. Review free time on this day.");
         Timeline.Replace(selected.GetProperty("ids").EnumerateArray().Select(id => records[id.GetUInt64()]),
-            "No blocks on this day. Add tasks or drop a local .ics calendar to review it.");
+            "No blocks on this day", "Add a task or meeting, choose another day, or drop a local .ics file to review its events.");
         DrawRibbon();
     }
 
@@ -470,25 +500,25 @@ public sealed partial class MainWindow
         var bounds = selected.GetProperty("bounds");
         long start = bounds[0].GetInt64(), duration = bounds[1].GetInt64() - start;
         if (duration <= 0) return;
-        var accent = (Brush)Application.Current.Resources["PreviewAccent"];
-        var meeting = new SolidColorBrush(Microsoft.UI.Colors.SlateBlue);
-        var overlap = new SolidColorBrush(Microsoft.UI.Colors.IndianRed);
-        void Mark(JsonElement span, int top, int height, Brush brush, double opacity)
+        var accent = (Style)templates["TaskBand"];
+        var meeting = (Style)templates["MeetingBand"];
+        var overlap = (Style)templates["OverlapBand"];
+        void Mark(JsonElement span, int top, int height, Style style, double opacity)
         {
             double X(int i) => Math.Clamp(width * (span[i].GetInt64() - start) / duration, 0, width);
             double left = Math.Min(width - 1, X(0));
-            var mark = new Border { Background = brush, Opacity = opacity, IsHitTestVisible = false,
+            var mark = new Border { Style = style, Opacity = opacity, IsHitTestVisible = false,
                 Width = Math.Max(1, X(1) - left), Height = height, CornerRadius = new(2) };
             Canvas.SetLeft(mark, left);
             Canvas.SetTop(mark, top);
             ribbon.Children.Add(mark);
         }
         var work = selected.GetProperty("available");
-        if (work.ValueKind == JsonValueKind.Array) Mark(work, 0, 24, accent, 0.22);
+        if (work.ValueKind == JsonValueKind.Array) Mark(work, 0, 36, accent, 0.22);
         foreach (var id in selected.GetProperty("ids").EnumerateArray())
         {
             var item = records[id.GetUInt64()];
-            Mark(item.Span, item.Meeting ? 1 : 13, 10, item.Conflict ? overlap : item.Meeting ? meeting : accent, 1);
+            Mark(item.Span, item.Meeting ? 2 : 20, 14, item.Conflict ? overlap : item.Meeting ? meeting : accent, 1);
         }
     }
 
@@ -514,10 +544,11 @@ public sealed partial class MainWindow
 
     private void DrawTasks() => Tasks.Replace(records.Values.Where(item => !item.Meeting && Matches(item, tasksQuery.Text)
         && (filter.SelectedIndex switch { 0 => !item.Done, 1 => item.Missed, 2 => item.Done, 4 => Flag(item.Data, "displaced"), _ => true })),
-        "No matching tasks. Add a task or change the status filter.");
+        "No matching tasks", "Add a task, clear your search or change the status filter.");
 
     private void DrawMeetings() => Meetings.Replace(records.Values.Where(item => item.Meeting && Matches(item, meetingsQuery.Text)
-        && (conflictsOnly.IsChecked != true || item.Conflict)), "No matching meetings. Add one or import a local .ics file.");
+        && (conflictsOnly.IsChecked != true || item.Conflict)), "No matching meetings",
+        "Change the search or overlap filter, add a meeting or import a local .ics file.");
 
     private StackPanel BuildHours()
     {
@@ -547,11 +578,14 @@ public sealed partial class MainWindow
                 days = Whole(length), hours = available.Values() }, true);
             GoTo(0);
         }, true);
-        return Stack(Card(Stack(Heading("Planning range"), zone, zoneHint,
-            Columns(from, firstTime, length), now, Note("The starting point stays fixed until you change it. Reimport recurring events after extending the range."))),
-            Card(Stack(Heading("Available hours"), available.Build(),
-                Note("Use one same-day window. Enter 24:00 to end at midnight. Task limits can narrow these hours."))),
-            Actions(apply, ActionButton("Revert", () => { RequireReady(); ResetHours(); return Task.CompletedTask; })));
+        now.VerticalAlignment = VerticalAlignment.Bottom;
+        var dates = Card(Stack(Heading("Planning range"), zone, zoneHint,
+            RustyUi.Pair(from, firstTime, 344), RustyUi.Pair(length, now, 304),
+            Hint("The starting point stays fixed until you change it. Reimport recurring events after extending the range.")));
+        var shifts = Card(Stack(Heading("Available hours"), available.Build(),
+            Hint("Use one same-day window. Enter 24:00 to end at midnight. Task limits can narrow these hours.")));
+        return Stack(RustyUi.Pair(dates, shifts, 822),
+            RustyUi.Toolbar(apply, ActionButton("Revert", () => { RequireReady(); ResetHours(); return Task.CompletedTask; })));
     }
 
     private void SetStart(string text)
@@ -630,7 +664,7 @@ public sealed partial class MainWindow
             int[] durations = [15, 30, 45, 60, 90];
             var duration = new ComboBox { Header = "Duration", HorizontalAlignment = HorizontalAlignment.Stretch,
                 ItemsSource = durations.Select(m => $"{m} min").Prepend("Use end time").ToArray(), SelectedIndex = 0 };
-            var hint = Note("");
+            var hint = Hint("");
             void Describe()
             {
                 duration.Visibility = ShowIf(full.IsChecked != true);
@@ -657,7 +691,7 @@ public sealed partial class MainWindow
             duration.SelectionChanged += (_, _) => Describe();
             Describe();
             var panel = Stack(title, full, hint, start, duration, end);
-            if (item is not null && Flag(item.Data, "imported")) panel.Children.Add(Note("Local edit only. The source calendar stays unchanged."));
+            if (item is not null && Flag(item.Data, "imported")) panel.Children.Add(Hint("Local edit only. The source calendar stays unchanged."));
             return Form($"{verb} fixed meeting", panel, "Save & reflow", () => Refresh(new
                 { op = "meeting", id = item?.Id, title = title.Text, start = start.Text, end = end.Text, all_day = full.IsChecked == true,
                     duration = duration.SelectedIndex > 0 ? durations[duration.SelectedIndex - 1] : (int?)null }));
@@ -667,7 +701,8 @@ public sealed partial class MainWindow
             SelectedItem = item is null ? "Normal" : Read(item.Data, "priority"), HorizontalAlignment = HorizontalAlignment.Stretch };
         var ready = new TextBox { Header = "Not before", PlaceholderText = "Any start", Text = item is null ? "" : Read(item.Data, "ready") };
         var due = new TextBox { Header = "Finish by", PlaceholderText = "No deadline", Text = item is null ? "" : Read(item.Data, "due") };
-        var only = new CheckBox { Content = "Only this start · set deadline from duration" };
+        var only = new CheckBox { Content = Note("Only this start · set deadline from duration") };
+        AutomationProperties.SetName(only, "Only this start. Set deadline from duration.");
         only.Click += (_, _) => due.IsEnabled = only.IsChecked != true;
         var clear = ActionButton("Clear limits", () =>
         {
@@ -679,9 +714,16 @@ public sealed partial class MainWindow
         var done = new CheckBox { Content = "Completed", IsChecked = item?.Done ?? false };
         var hours = new WorkHours();
         if (item is not null) hours.Reset(item.Data.GetProperty("hours"));
-        return Form($"{verb} task", Stack(title, Columns(minutes, priority), done,
-            Note($"Optional limits in {PlannerZone} · YYYY-MM-DD HH:MM"), Columns(ready, due), only, clear,
-            Note("Daily limits · intersected with available hours"), hours.Build()), "Save & reflow", () => Refresh(new
+        var limits = Stack(Hint($"Optional limits in {PlannerZone} · YYYY-MM-DD HH:MM"),
+            RustyUi.Pair(ready, due, 340), only, clear);
+        var daily = new Expander
+        {
+            Header = "Daily hours and weekdays", HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, IsExpanded = item != null,
+            Content = Stack(Hint("Only hours that also fall within your planning range are available."), hours.Build())
+        };
+        return Form($"{verb} task", Stack(title, RustyUi.Pair(minutes, priority, 244), done, RustyUi.Inset(limits), daily),
+            "Save & reflow", () => Refresh(new
             {
                 op = "task", id = item?.Id, title = title.Text, minutes = Whole(minutes), priority = (string)priority.SelectedItem,
                 ready = ready.Text, due = due.Text, only = only.IsChecked == true, done = done.IsChecked == true, hours = hours.Values()
@@ -708,35 +750,42 @@ public sealed partial class MainWindow
         try { preview = await CallAsync(new { op = "preview", paths }); }
         finally { busy.Visibility = Visibility.Collapsed; updating = false; hoursEditor.IsEnabled = true; }
         ulong preview_id = preview.GetProperty("preview_id").GetUInt64();
-        var entries = preview.GetProperty("changes").EnumerateArray().ToArray();
-        var labels = entries.Select((entry, i) => $"{i + 1}. {(Flag(entry, "replace") ? "REPLACE" : "New")}   ·   {Read(entry, "title")}\n{Read(entry, "when")}"
-            + (Flag(entry, "replace") ? $"\nWas: {Read(entry, "previous")}" : "")).ToArray();
-        var indices = labels.Select((label, i) => (label, i)).ToDictionary(pair => pair.label, pair => pair.i);
-        var choices = new ListView { ItemsSource = labels, SelectionMode = ListViewSelectionMode.Multiple, Height = 220 };
-        AutomationProperties.SetName(choices, "Calendar changes to import");
+        var entries = preview.GetProperty("changes").EnumerateArray().Select((entry, i) =>
+            new CalendarCandidate(i, Flag(entry, "replace"), Read(entry, "title"), Read(entry, "when"),
+                Flag(entry, "replace") ? $"Was: {Read(entry, "previous")}" : "")).ToArray();
+        var choices = new ListView { ItemsSource = entries, SelectionMode = ListViewSelectionMode.Multiple, Height = 220 };
+        SetUpList(choices, "Calendar changes to import", "ImportRow");
         var selectedCount = Note("");
         choices.SelectionChanged += (_, _) => selectedCount.Text = $"{choices.SelectedItems.Count} of {entries.Length} selected";
         void NewOnly()
         {
             choices.SelectedItems.Clear();
-            for (int i = 0; i < entries.Length; i++)
-                if (!Flag(entries[i], "replace")) choices.SelectedItems.Add(labels[i]);
+            foreach (var entry in entries)
+                if (!entry.Replace) choices.SelectedItems.Add(entry);
             selectedCount.Text = $"{choices.SelectedItems.Count} of {entries.Length} selected";
         }
         NewOnly();
-        var review = Stack(Note($"{Path.GetFileName(path)}   ·   {PlannerZone}   ·   {Read(data.GetProperty("window"), "from")} through {Read(data.GetProperty("window"), "last")}"),
-            Note($"{preview.GetProperty("unchanged")} unchanged · {preview.GetProperty("ignored")} ignored · {preview.GetProperty("outside")} outside range"),
-            Note("One-offs on all dates; series in this range only. Checked replacements overwrite local edits. Cancelled or transparent events do not remove entries."),
-            Actions(ActionButton("New only", () => { NewOnly(); return Task.CompletedTask; }),
+        var review = Stack(Note(Path.GetFileName(path)),
+            Hint($"{PlannerZone}   ·   {Read(data.GetProperty("window"), "from")} through {Read(data.GetProperty("window"), "last")}"),
+            Hint($"{preview.GetProperty("unchanged")} unchanged · {preview.GetProperty("ignored")} ignored · {preview.GetProperty("outside")} outside range"));
+        if (entries.Length == 0)
+            review.Children.Add(RustyUi.Empty("\uE787", "No changes to import", "Check the planning range and any skipped events."));
+        else
+        {
+            review.Children.Add(Note("One-offs on all dates; series in this range only. Checked replacements overwrite local edits. Cancelled or transparent events do not remove entries."));
+            review.Children.Add(RustyUi.Toolbar(ActionButton("New only", () => { NewOnly(); return Task.CompletedTask; }),
                 ActionButton("Select all", () => { choices.SelectAll(); return Task.CompletedTask; }),
-                ActionButton("Clear", () => { choices.SelectedItems.Clear(); return Task.CompletedTask; })), selectedCount, choices);
+                ActionButton("Clear", () => { choices.SelectedItems.Clear(); return Task.CompletedTask; })));
+            review.Children.Add(selectedCount);
+            review.Children.Add(choices);
+        }
         var errors = preview.GetProperty("warnings").Deserialize<string[]>() ?? [];
         if (errors.Length > 0)
             review.Children.Add(new Expander { Header = $"Skipped events ({errors.Length})",
-                Content = new ListView { ItemsSource = errors, Height = 110, SelectionMode = ListViewSelectionMode.None } });
+                Content = Messages("Skipped events", errors, 150) });
         bool applied = await Form("Review calendar import", review, "Apply checked", () => Refresh(new
         {
-            op = "apply", preview_id, selected = choices.SelectedItems.Cast<string>().Select(label => indices[label]).ToArray()
+            op = "apply", preview_id, selected = choices.SelectedItems.Cast<CalendarCandidate>().Select(entry => entry.Index).ToArray()
         }), choices);
         if (!applied && !hostClosing) await CallAsync(new { op = "discard", preview_id });
     }
@@ -748,8 +797,12 @@ public sealed partial class MainWindow
             .Select(id => records[id]).ToArray();
         exportInfo.Text = $"{PlannerZone}   ·   {Read(days[0], "date")} through {Read(days[^1], "date")}\n" +
             $"{events.Count(entry => entry.Meeting)} fixed meetings   ·   {data.GetProperty("placed")} tasks   ·   {data.GetProperty("missed")} unplaced to-dos";
-        exportList.ItemsSource = events.Select(entry => $"{(entry.Conflict ? "Overlap   ·   " : "")}{entry.Timing}   ·   {entry.Title}")
-            .Concat(records.Values.Where(item => item.Missed).Select(item => $"To-do   ·   {item.Title}\n{item.Timing}")).ToArray();
+        var lines = events.Concat(records.Values.Where(item => item.Missed)).Select(item => item.Line).ToArray();
+        exportList.ItemsSource = lines;
+        exportList.Visibility = ShowIf(lines.Length > 0);
+        exportEmpty.Child = lines.Length == 0 ? RustyUi.Empty("\uE72D", "No calendar items in this range",
+            "Add a meeting or an open task, or change the dates in Hours & dates.") : null;
+        exportEmpty.Visibility = ShowIf(lines.Length == 0);
     }
 
     private async Task SaveCalendar()

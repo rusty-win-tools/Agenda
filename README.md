@@ -43,6 +43,13 @@ Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win
 - Matching UIDs and occurrence times prevent duplicate imports. Changed matches are **unchecked** until you choose to replace local edits. Cancelled or transparent events don't create new blocks or remove previous imports. Remove obsolete blocks manually.
 - Limits: 500 tasks and 4,000 meetings. Work windows cannot cross midnight; `24:00` is an allowed closing time. Planning dates run from 1970 through 2099. The bundled IANA database does not update online.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
